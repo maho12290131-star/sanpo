@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>史跡さんぽ</title>
+<meta name="claude:search" content="地図に周りの史跡がピンで表示され、調べてからゴールに決めて歩く散歩アプリの試作。最初の地域は愛媛県西条市。">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#e9ece8;--card:#fff;--ink:#1f2b27;--sub:#58665f;--moss:#2f5d46;--on:#fff;--map:#dbe3d8;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141b18;--card:#1e2823;--ink:#e6ece8;--sub:#9fada5;--moss:#8fc4a5;--on:#10221a;--map:#26332c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141b18;--card:#1e2823;--ink:#e6ece8;--sub:#9fada5;--moss:#8fc4a5;--on:#10221a;--map:#26332c;color-scheme:dark}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,sans-serif}
+#map{flex:1;min-height:240px;position:relative;overflow:hidden;background:var(--map);touch-action:none}
+.leaflet-pane,.leaflet-tile,.leaflet-tile-container,.leaflet-pane>svg,.leaflet-control-container{position:absolute;left:0;top:0}
+.leaflet-tile{width:256px;height:256px;visibility:hidden}.leaflet-tile-loaded{visibility:inherit}
+.leaflet-overlay-pane{z-index:400}.leaflet-tooltip-pane{z-index:650}.leaflet-tooltip{position:absolute;background:var(--card);padding:1px 6px;border-radius:4px;font-size:12px;white-space:nowrap;pointer-events:none}
+.leaflet-interactive{cursor:pointer;pointer-events:auto}
+.leaflet-bottom{position:absolute;right:0;bottom:0;z-index:800;font-size:10px;background:var(--card);padding:0 4px}
+#panel{background:var(--card);padding:12px;max-height:48%;overflow:auto}
+h1{font-size:18px;margin:0}p{margin:4px 0}.s{color:var(--sub);font-size:12px}
+.row{display:flex;gap:8px;margin:8px 0}
+button,a.btn{flex:1;font:inherit;color:var(--ink);background:var(--bg);border:0;border-radius:8px;padding:9px;text-align:center;text-decoration:none;cursor:pointer}
+.go{background:var(--moss)!important;color:var(--on)!important;font-weight:700}
+</style></head><body>
+<div id="map"></div>
+<div id="panel">
+<div class="row" style="margin-top:0"><button id="gps">現在地</button><button id="find">この辺りを探す</button></div>
+<p class="s" id="msg" aria-live="polite">西条市の史跡を表示中。ピンを押してみてください。</p>
+<div id="detail"></div>
+<p class="s" id="goalText"></p>
+</div>
+<script>
+const spots=[
+["永納山城跡",33.9779,133.0559,"古代の山城の跡。国の史跡で、山の斜面に石と土の城壁が残っています。"],
+["八堂山遺跡",33.895,133.2058,"山の上の弥生時代の集落跡です。"],
+["西条藩陣屋跡",33.9203,133.179,"江戸時代の藩の役所跡。大手門は高校の正門になっています。学校内には無断で入らないでください。"],
+["小松藩陣屋跡",33.8926,133.1188,"小松藩の陣屋があった場所です。"],
+["伊曽乃神社",33.8927,133.1869,"西条まつりで知られる古い神社です。"],
+["保国寺",33.8913,133.1854,"国の名勝の日本庭園があるお寺です。"],
+["前神寺",33.8916,133.16,"四国八十八ヶ所の第64番札所です。"]];
+const map=L.map("map",{zoomControl:false}).setView([33.905,133.165],12);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors"}).on("tileerror",()=>{document.getElementById("map").dataset.no=1;$("goalText").dataset.note="この画面では地図の背景は表示されません。"}).addTo(map);
+const $=id=>document.getElementById(id);
+let me=null,goal=null,line=null,dot=null,sel=null;
+try{goal=JSON.parse(localStorage.getItem("goal"))}catch(e){}
+const dist=s=>{const m=map.distance(me||[33.9127,133.187],[s[1],s[2]]);return(me?"現在地":"伊予西条駅")+"から直線で"+(m<1000?Math.round(m)+"m":(m/1000).toFixed(1)+"km")};
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+function link(t,u){const a=el("a",t,"btn");a.href=u;a.target="_blank";a.rel="noopener";return a}
+function show(s){sel=s;const q=encodeURIComponent(s[0]+" 西条市 歴史");
+const r=el("div","","row");r.append(link("調べる","https://www.google.com/search?q="+q),link("道順",`https://www.google.com/maps/dir/?api=1&destination=${s[1]},${s[2]}&travelmode=walking`));
+const b=el("button","ゴールにする","go");b.onclick=()=>{goal=s;try{localStorage.setItem("goal",JSON.stringify(s))}catch(e){}drawGoal()};r.append(b);
+$("detail").replaceChildren(el("h1",s[0]),el("p",s[3]),el("p",dist(s),"s"),r)}
+function pin(s){L.circleMarker([s[1],s[2]],{radius:10,color:"#fff",weight:3,fillColor:"#a8323e",fillOpacity:1}).bindTooltip(s[0],{direction:"top"}).on("click",()=>show(s)).addTo(map)}
+function drawGoal(){if(line)line.remove();if(!goal)return;
+if(me)line=L.polyline([me,[goal[1],goal[2]]],{color:"#2f5d46",weight:4,dashArray:"6 8"}).addTo(map);
+const near=me&&map.distance(me,[goal[1],goal[2]])<150;
+$("goalText").textContent="ゴール:"+goal[0]+"("+dist(goal)+")"+(near?" 到着しました!":"")+" "+($("goalText").dataset.note||"")}
+spots.forEach(pin);drawGoal();
+async function find(lat,lng){$("msg").textContent="周りの史跡を探しています…";
+try{const q=`[out:json][timeout:20];nwr(around:3000,${lat},${lng})[historic][name];out center 60;`;
+const d=await(await fetch("https://overpass-api.de/api/interpreter?data="+encodeURIComponent(q))).json();
+let n=0;d.elements.forEach(e=>{const a=e.lat??e.center.lat,o=e.lon??e.center.lon,name=e.tags.name;
+if(spots.some(s=>s[0]===name))return;const s=[name,a,o,e.tags.description||"地図データに登録された史跡です。「調べる」で由来を確かめてみてください。"];spots.push(s);pin(s);n++});
+$("msg").textContent=n?n+"件の史跡が見つかりました。":"新しい史跡は見つかりませんでした。"}
+catch(e){$("msg").textContent="この画面では周辺の自動検索ができません。登録済みの史跡を表示しています。"}}
+$("find").onclick=()=>{const c=map.getCenter();find(c.lat,c.lng)};
+let watching=false;
+$("gps").onclick=()=>{if(me){map.setView(me,14);return}
+const fail=()=>{watching=false;$("msg").textContent="現在地を取得できませんでした。地図を動かして探してください。"};
+if(!navigator.geolocation)return fail();if(watching)return;watching=true;$("msg").textContent="現在地を確認中…";
+navigator.geolocation.watchPosition(p=>{const first=!me;me=[p.coords.latitude,p.coords.longitude];
+if(dot)dot.setLatLng(me);else dot=L.circleMarker(me,{radius:8,color:"#fff",weight:3,fillColor:"#1a73e8",fillOpacity:1}).addTo(map);
+if(first){map.setView(me,14);find(...me)}drawGoal();if(sel)show(sel)},fail,{enableHighAccuracy:true,timeout:10000})};
+$("gps").click();
+</script></body></html>
